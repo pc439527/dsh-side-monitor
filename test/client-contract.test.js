@@ -12,10 +12,10 @@ import vm from 'node:vm'
  * from appending a second application to it, so any regression fails loudly
  * here rather than silently in the browser.
  */
-function loadBundle() {
+function loadBundle(docOverride) {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   let def = null
-  const document = {
+  const document = docOverride || {
     getElementById: () => null,
     createElement: () => ({ style: {}, setAttribute() {}, textContent: '' }),
     head: { appendChild() {} },
@@ -50,8 +50,13 @@ test('apply() fills main and sidebar.panellist, never document.body', () => {
   const { exports } = loadBundle()
   const injectedSeats = []
   const registrations = []
+  const effects = []
   const ctx = {
     connection: { rpc: {} },
+    effect(fn, label) {
+      effects.push({ fn, label })
+      return fn()
+    },
     slots: {
       inject(seat, callback) {
         injectedSeats.push(seat)
@@ -87,6 +92,48 @@ test('the main page renders the drawer body component, not a string tag', () => 
   // element: the page would be blank. The component reference must be used.
   assert.ok(src.includes('h(MonitorDrawerBody, { page: true'))
   assert.equal(src.includes('h("MonitorDrawerBody"'), false)
+})
+
+test('CSS is mounted through a reversible effect and removed on unload', () => {
+  // A document double that records the injected <style> and allows removal.
+  let styleNode = null
+  let removed = null
+  const document = {
+    getElementById: (id) => (id === 'dsh-side-monitor-css' ? styleNode : null),
+    createElement: () => {
+      styleNode = {
+        style: {},
+        attrs: {},
+        setAttribute(k, v) { this.attrs[k] = v },
+        parentNode: null,
+        textContent: '',
+      }
+      return styleNode
+    },
+    head: {
+      appendChild(node) { node.parentNode = this },
+    },
+    get body() { throw new Error('client bundle touched document.body') },
+  }
+  const { exports } = loadBundle(document)
+  let disposer = null
+  exports.apply({
+    connection: { rpc: {} },
+    effect(fn) { disposer = fn(); return () => {} },
+    slots: { inject(seat, cb) { cb(); return () => {} }, register() { return () => {} } },
+  })
+  assert.ok(styleNode, 'a <style> tag was created during apply')
+  assert.equal(styleNode.attrs['data-plugin'], 'dsh-side-monitor')
+  assert.ok(styleNode.parentNode, 'the style is attached to <head>')
+  assert.equal(typeof disposer, 'function', 'the CSS effect returns a disposer')
+
+  // Unload: run the disposer; the style must be detached (guide §14.2).
+  document.head.removeChild = function (node) {
+    if (node === styleNode) { node.parentNode = null; removed = node }
+  }
+  disposer()
+  assert.equal(styleNode.parentNode, null, 'style detached on unload')
+  assert.equal(removed, styleNode)
 })
 
 test('the page root is a flow layout, not the old fixed drawer', () => {

@@ -6,10 +6,14 @@ import {
   endpointFromPath,
   ok,
   err,
+  resolveLimits,
   PROTOCOL_VERSION,
   PLUGIN_VERSION,
   ENDPOINTS,
   RPC_CHANNEL,
+  HISTORY_INTERVAL_MS,
+  HISTORY_MAX_SAMPLES,
+  HISTORY_MAX_SINCE_SECONDS,
 } from '../lib/rpc.js'
 
 const collector = {
@@ -83,6 +87,40 @@ test('RPC meta exposes version inside the value payload (never top-level)', asyn
   assert.equal(result.value.status.systemSource, TEST_META.status.systemSource)
   assert.equal(result.value.capabilities.processAggregate, true)
   assert.equal(result.value.capabilities.dockerSocket, false)
+})
+
+test('resolveLimits: empty/invalid config preserves historical defaults (guide §4.2)', () => {
+  assert.deepEqual(resolveLimits(), {
+    historyIntervalMs: HISTORY_INTERVAL_MS,
+    historyMaxSamples: HISTORY_MAX_SAMPLES,
+    historyMaxSinceSeconds: HISTORY_MAX_SINCE_SECONDS,
+    maxBodyBytes: 1024 * 1024,
+  })
+  assert.deepEqual(resolveLimits({ historyIntervalMs: -1, historyMaxSamples: 'bad' }), resolveLimits())
+})
+
+test('resolveLimits: config overrides are honoured and floored to positive ints', () => {
+  const limits = resolveLimits({
+    historyIntervalMs: 500.9,
+    historyMaxSamples: 120,
+    historyMaxSinceSeconds: 90,
+    maxBodyBytes: 2048,
+  })
+  assert.equal(limits.historyIntervalMs, 500)
+  assert.equal(limits.historyMaxSamples, 120)
+  assert.equal(limits.historyMaxSinceSeconds, 90)
+  assert.equal(limits.maxBodyBytes, 2048)
+})
+
+test('history endpoint honours configured interval and since-window cap', async () => {
+  const handler = createRpcHandler(collector, undefined, {
+    historyIntervalMs: 2500,
+    historyMaxSinceSeconds: 30,
+  })
+  const r = await handler(ENDPOINTS.history, { sinceSeconds: 9999 })
+  assert.equal(r.ok, true)
+  assert.equal(r.value.intervalMs, 2500)
+  assert.equal(r.value.sinceSeconds, 30)
 })
 
 test('RPC meta works without collector.metaInfo (backward compatible)', async () => {
