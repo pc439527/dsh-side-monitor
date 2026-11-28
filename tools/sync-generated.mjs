@@ -22,8 +22,9 @@ import { fileURLToPath } from 'node:url'
 import { messages } from '../lib/i18n.js'
 
 // fileURLToPath (not URL.pathname) so workspace paths containing spaces or
-// other percent-encoded characters resolve to a real filesystem path.
-const CLIENT = fileURLToPath(new URL('../lib/client.js', import.meta.url))
+// other percent-encoded characters resolve to a real filesystem path. v0.7:
+// the generated source is src/client/index.js (esbuild bundles it to lib/client.js).
+const CLIENT = fileURLToPath(new URL('../src/client/index.js', import.meta.url))
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const VERSION = PKG.version
 
